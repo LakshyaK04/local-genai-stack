@@ -79,7 +79,7 @@ def demo_pii_redaction(gateway_url: str):
     print_header("PII Masking & Privacy Protection", 3)
     prompt = (
         "Hello, I am Alice Smith (EMP-84920) working on Project Phoenix. My contact is "
-        "alice.smith@example.com or +46-8-555-1234. I work at the headquarters in Stockholm."
+        "alice.smith@company.com or +1-555-0199. I work at the headquarters in Stockholm."
     )
     print("[*] Original Inbound User Query:")
     print(f"    \"{prompt}\"")

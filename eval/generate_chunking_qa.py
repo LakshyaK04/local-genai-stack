@@ -28,7 +28,7 @@ qa_pairs = [
     ("What does the Enterprise AI Platform provide?", "deploying and operating artificial intelligence", "enterprise_rag_sample.pdf"),
     ("How can small language models be served on the platform?", "OpenAI-compatible API", "enterprise_rag_sample.pdf"),
     ("What does the serving layer manage?", "manages model inference and accepts chat completion requests", "enterprise_rag_sample.pdf"),
-    ("How are documents processed in the ingestion pipeline?", "extracting text, cleaning the text, and dividing it into smaller chunks", "enterprise_rag_sample.pdf"),
+    ("How are documents processed in the ingestion pipeline?", "extracts text, cleans the text, and divides it into smaller chunks", "enterprise_rag_sample.pdf"),
     ("What are document chunks converted into for semantic search?", "converted into vector embeddings", "enterprise_rag_sample.pdf"),
     ("What two components are combined in RAG?", "document retrieval with language model generation", "enterprise_rag_sample.pdf"),
     ("What should incoming user prompts be checked for?", "personally identifiable information", "enterprise_rag_sample.pdf"),

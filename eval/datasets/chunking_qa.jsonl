@@ -1,7 +1,7 @@
 {"question": "What does the Enterprise AI Platform provide?", "expected_substring": "deploying and operating artificial intelligence", "doc_name": "enterprise_rag_sample.pdf"}
 {"question": "How can small language models be served on the platform?", "expected_substring": "OpenAI-compatible API", "doc_name": "enterprise_rag_sample.pdf"}
 {"question": "What does the serving layer manage?", "expected_substring": "manages model inference and accepts chat completion requests", "doc_name": "enterprise_rag_sample.pdf"}
-{"question": "How are documents processed in the ingestion pipeline?", "expected_substring": "extracting text, cleaning the text, and dividing it into smaller chunks", "doc_name": "enterprise_rag_sample.pdf"}
+{"question": "How are documents processed in the ingestion pipeline?", "expected_substring": "extracts text, cleans the text, and divides it into smaller chunks", "doc_name": "enterprise_rag_sample.pdf"}
 {"question": "What are document chunks converted into for semantic search?", "expected_substring": "converted into vector embeddings", "doc_name": "enterprise_rag_sample.pdf"}
 {"question": "What two components are combined in RAG?", "expected_substring": "document retrieval with language model generation", "doc_name": "enterprise_rag_sample.pdf"}
 {"question": "What should incoming user prompts be checked for?", "expected_substring": "personally identifiable information", "doc_name": "enterprise_rag_sample.pdf"}
