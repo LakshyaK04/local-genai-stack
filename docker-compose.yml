@@ -15,6 +15,8 @@ services:
       - PORT=8001
       - CHROMA_PERSIST_DIR=/app/data/chroma
       - GATEWAY_URL=http://gateway:8000
+      - GATEWAY_API_KEY=${GATEWAY_API_KEY:-}
+      - RAG_API_KEY=${RAG_API_KEY:-}
       - EMBEDDING_MODEL_NAME=BAAI/bge-small-en-v1.5
       - RERANKER_MODEL_NAME=BAAI/bge-reranker-base
       - DEFAULT_STRATEGY=structure
@@ -52,6 +54,8 @@ services:
       - QUANTIZE=${QUANTIZE:-4bit}
       - ROUTER_THRESHOLD=${ROUTER_THRESHOLD:-0.55}
       - PII_FAIL_MODE=${PII_FAIL_MODE:-closed}
+      - GATEWAY_API_KEY=${GATEWAY_API_KEY:-}
+      - RAG_API_KEY=${RAG_API_KEY:-}
       - RAG_SERVICE_URL=http://rag:8001
       - RAG_TIMEOUT_SECONDS=${RAG_TIMEOUT_SECONDS:-180.0}
       - RAG_USE_RERANKER=${RAG_USE_RERANKER:-false}

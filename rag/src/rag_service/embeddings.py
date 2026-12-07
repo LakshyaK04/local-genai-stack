@@ -1,4 +1,4 @@
-"""Dense embedding model using BAAI/bge-small-en-v1.5 per Section 5.5."""
+"""Dense embedding model using BAAI/bge-small-en-v1.5."""
 
 import logging
 from typing import List, Optional

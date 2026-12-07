@@ -514,7 +514,7 @@ def run_evaluation(
             return {}
         n = len(part_records)
         em = sum(r["exact_match"] for r in part_records) / n * 100.0
-        f1 = sum(r["f1_score"] for r in part_records) / n * 100.0
+        f1 = sum(r["f1_score"] for r in part_records) / n
         cite_presence = sum(1 for r in part_records if r["has_citation"]) / n * 100.0
         cite_validity = (
             sum(r["citation_validity"] for r in part_records if r["has_citation"])
@@ -574,7 +574,7 @@ def generate_report(summary: Dict[str, Any], output_path: Path) -> None:
         f"- **Accelerator Device:** {summary['hardware']['gpu_name']} (`{summary['hardware']['device']}`)"
     )
     lines.append(
-        f"- **Evaluation Mode:** `{'VERIFIED PIPELINE DRY-RUN' if summary['dry_run'] else 'LIVE MODEL EXECUTION'}`"
+        f"- **Evaluation Mode:** `{'PIPELINE WIRING VERIFICATION (DRY-RUN)' if summary['dry_run'] else 'LIVE MODEL EXECUTION'}`"
     )
     lines.append("")
     lines.append("---")
@@ -584,16 +584,18 @@ def generate_report(summary: Dict[str, Any], output_path: Path) -> None:
     if summary["dry_run"]:
         lines.append(
             "> [!NOTE]\n"
-            "> **Verification Status:** The evaluation script and metric extraction pipeline (`retrieve -> token guard -> prompt synthesis -> EM/F1/Citation/Grounding scoring`) "
-            "have been **empirically validated** via `--dry-run` using a deterministic grounded stub.\n"
+            "> **Verification Status (Pipeline Wiring Only):** `--dry-run` is a **pipeline wiring verification** "
+            "(`retrieve -> token guard -> prompt synthesis -> EM/F1/Citation/Grounding scoring`) using a deterministic stub backend. "
+            "It is **not** a live refusal or generation accuracy benchmark, because the stub explicitly receives `is_unanswerable=True` "
+            "for out-of-domain probes rather than inferring refusal from retrieved context.\n"
             ">\n"
             "> In the local evaluation environment, PyTorch is running CPU-only (`cuda_available=False`). "
             "Because in-process `microsoft/Phi-3-mini-4k-instruct` uses 4-bit NormalFloat (NF4) quantization via `bitsandbytes` (which requires CUDA hardware acceleration), "
-            "live multi-turn model generations are marked as **Unverified / Not Yet Run** to honor the non-negotiable rule against metric fabrication.\n"
+            "live model generation accuracy remains **Unverified / Not Yet Run**.\n"
             ">\n"
             "> **Command to run live on GPU or running Gateway:**\n"
             "> ```bash\n"
-            "> uv run python eval/e2e_answer_eval.py --gateway-url http://localhost:8000/v1\n"
+            "> uv run python eval/e2e_answer_eval.py --live --gateway-url http://localhost:8000/v1\n"
             "> ```"
         )
     else:

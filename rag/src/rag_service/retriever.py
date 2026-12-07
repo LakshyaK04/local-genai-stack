@@ -1,6 +1,6 @@
 """Two-stage retriever: dense vector search followed by neural cross-encoder re-ranking.
 
-Per Section 5.5:
+Pipeline stages:
 1. Dense Retrieval: Retrieve top retrieve_k (default 20) chunks from ChromaDB using BGE embeddings.
 2. Cross-Encoder Re-Ranking: Re-rank the candidates using BAAI/bge-reranker-base to return top final_k (default 3).
 """
@@ -167,7 +167,7 @@ class Retriever:
                 page=c.get("page", 1),
                 strategy=c.get("strategy", strategy),
                 dense_score=c.get("dense_score", 0.0),
-                rerank_score=c.get("rerank_score", 0.0),
+                rerank_score=c.get("rerank_score"),
                 bm25_score=c.get("bm25_score"),
                 rrf_score=c.get("rrf_score"),
             )

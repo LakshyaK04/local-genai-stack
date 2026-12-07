@@ -1,7 +1,7 @@
 """Async HTTP client to interact with the external RAG service on port 8001.
 
 Handles document presence checks, answer requests, and graceful failure fallbacks
-(service down, empty index, connection timeout) per Section 5.3.
+(service down, empty index, connection timeout).
 """
 
 import json

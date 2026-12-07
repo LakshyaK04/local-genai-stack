@@ -57,7 +57,7 @@ class ChatCompletionResponse(BaseModel):
     choices: List[Choice]
     usage: Usage
 
-    # Namespaced extension fields per build plan
+    # Namespaced extension fields
     x_routing: Optional[Dict[str, Any]] = None
     x_pii: Optional[Dict[str, Any]] = None
     x_sources: Optional[List[Dict[str, Any]]] = None

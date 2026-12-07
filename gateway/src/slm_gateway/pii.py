@@ -7,7 +7,7 @@ and provides configurable fail-closed / fail-open behavior.
 
 import logging
 import re
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple, cast
 
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer
 from presidio_analyzer.nlp_engine import NlpEngineProvider
@@ -21,7 +21,7 @@ DEFAULT_PROJECT_CODENAMES = ["Phoenix", "Titan", "Aurora", "Nebula", "Valkyrie"]
 
 logger = logging.getLogger(__name__)
 
-# Strict list of entities to redact per Section 5.2
+# Strict list of sensitive entities to redact
 # DO NOT include LOCATION or DATE_TIME to avoid breaking questions like "What is the capital of Germany?"
 DEFAULT_ENTITIES = [
     "PERSON",
@@ -167,7 +167,7 @@ class PIIRedactor:
 
             anonymized = self.anonymizer.anonymize(
                 text=text,
-                analyzer_results=results,
+                analyzer_results=cast(Any, results),
                 operators=self.operators,
             )
 
@@ -185,10 +185,10 @@ class PIIRedactor:
 _redactor: Optional[PIIRedactor] = None
 
 
-def get_redactor(cfg: Optional[Settings] = None) -> PIIRedactor:
+def get_redactor(cfg: Optional[Settings] = None, force_reload: bool = False) -> PIIRedactor:
     """Return or initialize the singleton PIIRedactor."""
     global _redactor
-    if _redactor is None or cfg is not None:
+    if _redactor is None or force_reload:
         _redactor = PIIRedactor(cfg or settings)
     return _redactor
 

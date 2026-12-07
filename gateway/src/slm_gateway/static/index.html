@@ -1391,9 +1391,9 @@
               <div class="source-meta-row">
                 <span><strong>[${idx + 1}]</strong> 📄 ${escapeHtml(s.source || 'Document')} (Page ${escapeHtml(s.page || '1')})</span>
                 <div>
-                  ${s.rerank_score !== undefined ? `<span class="badge badge-rerank" title="Neural Cross-Encoder Score">Rerank: ${escapeHtml(typeof s.rerank_score === 'number' ? s.rerank_score.toFixed(3) : s.rerank_score)}</span>` : ''}
-                  ${s.dense_score !== undefined ? `<span class="badge badge-dense" title="Dense Bi-Encoder Score">Dense: ${escapeHtml(typeof s.dense_score === 'number' ? s.dense_score.toFixed(3) : s.dense_score)}</span>` : ''}
-                  ${s.bm25_score !== undefined ? `<span class="badge badge-bm25" title="BM25 Lexical Score">BM25: ${escapeHtml(typeof s.bm25_score === 'number' ? s.bm25_score.toFixed(3) : s.bm25_score)}</span>` : ''}
+                  ${s.rerank_score !== undefined && s.rerank_score !== null ? `<span class="badge badge-rerank" title="Neural Cross-Encoder Score">Rerank: ${escapeHtml(typeof s.rerank_score === 'number' ? s.rerank_score.toFixed(3) : s.rerank_score)}</span>` : ''}
+                  ${s.dense_score !== undefined && s.dense_score !== null ? `<span class="badge badge-dense" title="Dense Bi-Encoder Score">Dense: ${escapeHtml(typeof s.dense_score === 'number' ? s.dense_score.toFixed(3) : s.dense_score)}</span>` : ''}
+                  ${s.bm25_score !== undefined && s.bm25_score !== null ? `<span class="badge badge-bm25" title="BM25 Lexical Score">BM25: ${escapeHtml(typeof s.bm25_score === 'number' ? s.bm25_score.toFixed(3) : s.bm25_score)}</span>` : ''}
                 </div>
               </div>
               <div class="source-text-preview">${escapeHtml(s.text || '')}</div>
@@ -1783,9 +1783,9 @@
             <div class="source-meta-row">
               <span style="font-weight: 600; color: var(--text-main);">#${i + 1} 📄 ${escapeHtml(r.source)} (Page ${escapeHtml(r.page)})</span>
               <div>
-                ${r.rerank_score !== undefined ? `<span class="badge badge-rerank">Rerank: ${escapeHtml(r.rerank_score)}</span>` : ''}
-                ${r.dense_score !== undefined ? `<span class="badge badge-dense">Dense: ${escapeHtml(r.dense_score)}</span>` : ''}
-                ${r.bm25_score !== undefined ? `<span class="badge badge-bm25">BM25: ${escapeHtml(r.bm25_score || 0.0)}</span>` : ''}
+                ${r.rerank_score !== undefined && r.rerank_score !== null ? `<span class="badge badge-rerank">Rerank: ${escapeHtml(r.rerank_score)}</span>` : ''}
+                ${r.dense_score !== undefined && r.dense_score !== null ? `<span class="badge badge-dense">Dense: ${escapeHtml(r.dense_score)}</span>` : ''}
+                ${r.bm25_score !== undefined && r.bm25_score !== null ? `<span class="badge badge-bm25">BM25: ${escapeHtml(r.bm25_score || 0.0)}</span>` : ''}
               </div>
             </div>
             <details style="margin-top: 0.5rem; font-size: 0.8rem; cursor: pointer;">

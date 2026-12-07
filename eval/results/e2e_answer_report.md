@@ -6,31 +6,31 @@
 - **Decoding Configuration:** Greedy (temperature=0.0, top_p=1.0) (Seed: 42)
 - **Hardware Environment:** Windows 10 (v10.0.26300) | Intel64 Family 6 Model 183 Stepping 1, GenuineIntel
 - **Accelerator Device:** None (CPU only) (`cpu`)
-- **Evaluation Mode:** `VERIFIED PIPELINE DRY-RUN`
+- **Evaluation Mode:** `PIPELINE WIRING VERIFICATION (DRY-RUN)`
 
 ---
 
 ## 1. Executive Summary & Verification Status
 
 > [!NOTE]
-> **Verification Status:** The evaluation script and metric extraction pipeline (`retrieve -> token guard -> prompt synthesis -> EM/F1/Citation/Grounding scoring`) have been **empirically validated** via `--dry-run` using a deterministic grounded stub.
+> **Verification Status (Pipeline Wiring Only):** `--dry-run` is a **pipeline wiring verification** (`retrieve -> token guard -> prompt synthesis -> EM/F1/Citation/Grounding scoring`) using a deterministic stub backend. It is **not** a live refusal or generation accuracy benchmark, because the stub explicitly receives `is_unanswerable=True` for out-of-domain probes rather than inferring refusal from retrieved context.
 >
-> In the local evaluation environment, PyTorch is running CPU-only (`cuda_available=False`). Because in-process `microsoft/Phi-3-mini-4k-instruct` uses 4-bit NormalFloat (NF4) quantization via `bitsandbytes` (which requires CUDA hardware acceleration), live multi-turn model generations are marked as **Unverified / Not Yet Run** to honor the non-negotiable rule against metric fabrication.
+> In the local evaluation environment, PyTorch is running CPU-only (`cuda_available=False`). Because in-process `microsoft/Phi-3-mini-4k-instruct` uses 4-bit NormalFloat (NF4) quantization via `bitsandbytes` (which requires CUDA hardware acceleration), live model generation accuracy remains **Unverified / Not Yet Run**.
 >
 > **Command to run live on GPU or running Gateway:**
 > ```bash
-> uv run python eval/e2e_answer_eval.py --gateway-url http://localhost:8000/v1
+> uv run python eval/e2e_answer_eval.py --live --gateway-url http://localhost:8000/v1
 > ```
 
 ---
 
-## 2. Quantitative Performance Matrix
+## 2. Quantitative Performance Matrix (Dry-Run Pipeline Wiring Stub)
 
-| Benchmark Partition | Samples | Exact Match (%) | Token F1 | Citation Presence (%) | Citation Validity (%) | Factual Grounding (%) | Refusal Accuracy (%) |
+| Benchmark Partition | Samples | Exact Match (%) | Token F1 (0–1) | Citation Presence (%) | Citation Validity (%) | Factual Grounding (%) | Refusal Accuracy (%) |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Nimbus Alerting Smoke Set** | 9 | 11.11% | 0.9667 | 100.0% | 100.0% | 99.31% | N/A |
-| **SQuAD Benchmark Subset** | 45 | 26.67% | 7.7804 | 100.0% | 100.0% | 98.94% | N/A |
-| **Unanswerable Refusal Probes** | 10 | 100.0% | 100.0 | 0.0% | N/A | 100.0% | **100.0%** |
+| **Nimbus Alerting Smoke Set** | 9 | 11.11% | 0.0097 | 100.0% | 100.0% | 99.31% | N/A |
+| **SQuAD Benchmark Subset** | 45 | 26.67% | 0.0778 | 100.0% | 100.0% | 98.94% | N/A |
+| **Unanswerable Refusal Probes** | 10 | 100.0% | 1.0 | 0.0% | N/A | 100.0% | **100.0%** (stub) |
 
 ---
 

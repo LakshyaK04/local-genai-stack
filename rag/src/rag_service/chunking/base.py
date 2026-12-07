@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 @dataclass
 class Chunk:
-    """Standardized chunk representation across all chunking strategies per Section 5.4."""
+    """Standardized chunk representation across all chunking strategies."""
 
     chunk_id: str
     text: str

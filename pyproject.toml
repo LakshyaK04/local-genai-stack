@@ -62,17 +62,6 @@ follow_imports = "silent"
 warn_unused_ignores = false
 warn_redundant_casts = false
 check_untyped_defs = false
-disable_error_code = [
-    "var-annotated",
-    "arg-type",
-    "assignment",
-    "attr-defined",
-    "no-redef",
-    "dict-item",
-    "index",
-    "union-attr",
-    "misc",
-]
 
 
 [tool.coverage.run]

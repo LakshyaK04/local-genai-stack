@@ -1,8 +1,10 @@
 """RAG Service — Document Ingestion, Chunking, Retrieval, and Re-ranking API."""
 
+import asyncio
 import hashlib
 import logging
 import os
+import secrets
 import tempfile
 import uuid
 from contextlib import asynccontextmanager
@@ -104,7 +106,7 @@ def verify_api_key(authorization: Optional[str] = Header(None)) -> None:
             detail="Missing or invalid Authorization header. Expected 'Bearer <key>'.",
         )
     token = authorization.split("Bearer ", 1)[1].strip()
-    if token != settings.RAG_API_KEY:
+    if not secrets.compare_digest(token, settings.RAG_API_KEY):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect API key provided.",
@@ -190,13 +192,14 @@ async def upload_document(
         file: Multipart uploaded document (.pdf or .docx).
         strategies: Comma-separated list of strategies ('character,structure,semantic').
     """
-    if not file.filename:
+    safe_filename = Path(file.filename).name if file.filename else ""
+    if not safe_filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file must have a valid filename.",
         )
 
-    ext = Path(file.filename).suffix.lower()
+    ext = Path(safe_filename).suffix.lower()
     if ext not in (".pdf", ".docx", ".txt", ".md"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -215,18 +218,28 @@ async def upload_document(
 
     # Save to a temporary file for parsing
     temp_dir = Path(tempfile.gettempdir())
-    temp_file = temp_dir / f"upload_{uuid.uuid4().hex}_{file.filename}"
+    temp_file = temp_dir / f"upload_{uuid.uuid4().hex}_{safe_filename}"
 
     try:
-        content = await file.read()
-        if len(content) > settings.MAX_UPLOAD_SIZE_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail=f"Uploaded file size ({len(content)} bytes) exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_BYTES} bytes.",
-            )
+        chunk_size = 1024 * 1024  # 1 MB
+        hasher = hashlib.sha256()
+        total_size = 0
+        with open(temp_file, "wb") as f:
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                if total_size > settings.MAX_UPLOAD_SIZE_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=f"Uploaded file size exceeds maximum allowed size of {settings.MAX_UPLOAD_SIZE_BYTES} bytes.",
+                    )
+                hasher.update(chunk)
+                f.write(chunk)
 
         # Content-hash deduplication
-        content_hash = hashlib.sha256(content).hexdigest()
+        content_hash = hasher.hexdigest()
         chroma_store = store or get_chroma_store(settings)
         existing = chroma_store.find_document_by_hash(content_hash)
         if existing:
@@ -235,12 +248,9 @@ async def upload_document(
                 detail=f"Document with identical content already indexed (doc_id: '{existing['doc_id']}', filename: '{existing['source']}').",
             )
 
-        with open(temp_file, "wb") as f:
-            f.write(content)
-
         # Parse document into pages
         try:
-            pages = parse_document(temp_file, filename=file.filename)
+            pages = await asyncio.to_thread(parse_document, temp_file, filename=safe_filename)
         except ValueError as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -256,7 +266,9 @@ async def upload_document(
             )
             redacted_pages = []
             for p_num, p_text in pages:
-                sanitized, _ = redact_ingest_text(p_text, codenames=codenames)
+                sanitized, _ = await asyncio.to_thread(
+                    redact_ingest_text, p_text, codenames=codenames
+                )
                 redacted_pages.append((p_num, sanitized))
             pages = redacted_pages
 
@@ -266,9 +278,10 @@ async def upload_document(
         # Apply chunking strategies
         emb_model = embedding_model or get_embedding_model(settings)
 
-        chunked_by_strategy = chunk_document(
+        chunked_by_strategy = await asyncio.to_thread(
+            chunk_document,
             pages=pages,
-            source=file.filename,
+            source=safe_filename,
             strategies=requested_strategies,
             embedding_model=emb_model,
         )
@@ -280,7 +293,7 @@ async def upload_document(
             if chunks:
                 # Embed chunks without query prefix
                 texts = [c.text for c in chunks]
-                embeddings = emb_model.encode_documents(texts)
+                embeddings = await asyncio.to_thread(emb_model.encode_documents, texts)
                 # Store in ChromaDB
                 chroma_store.add_chunks(
                     strategy=strat,
@@ -296,7 +309,7 @@ async def upload_document(
 
         logger.info(
             "Document '%s' (ID: %s) indexed with %d total chunks: %s",
-            file.filename,
+            safe_filename,
             doc_id,
             total_chunks,
             chunk_counts,
@@ -307,7 +320,7 @@ async def upload_document(
 
         return DocumentUploadResponse(
             doc_id=doc_id,
-            filename=file.filename,
+            filename=safe_filename,
             chunk_counts=chunk_counts,
             total_chunks=total_chunks,
         )
@@ -371,7 +384,7 @@ async def delete_document(doc_id: str, _auth: None = Depends(verify_api_key)):
 
 
 @app.post("/query", response_model=QueryResponse)
-async def query_documents(request: QueryRequest):
+async def query_documents(request: QueryRequest, _auth: None = Depends(verify_api_key)):
     """Retrieve and cross-encoder re-rank document chunks via hybrid (BM25 + Dense) or dense search."""
     if len(request.query) > settings.MAX_QUERY_LENGTH:
         raise HTTPException(
@@ -381,7 +394,8 @@ async def query_documents(request: QueryRequest):
 
     rag_retriever = retriever or get_retriever(cfg=settings)
 
-    results = rag_retriever.retrieve(
+    results = await asyncio.to_thread(
+        rag_retriever.retrieve,
         query=request.query,
         strategy=request.strategy,
         retrieve_k=request.retrieve_k,
@@ -401,7 +415,11 @@ async def query_documents(request: QueryRequest):
 
 
 @app.post("/answer", response_model=AnswerResponse)
-async def answer_question(request: QueryRequest, raw_request: Request):
+async def answer_question(
+    request: QueryRequest,
+    raw_request: Request,
+    _auth: None = Depends(verify_api_key),
+):
     """Retrieve relevant document chunks and generate a grounded answer via Gateway."""
     if len(request.query) > settings.MAX_QUERY_LENGTH:
         raise HTTPException(
@@ -411,7 +429,8 @@ async def answer_question(request: QueryRequest, raw_request: Request):
 
     rag_retriever = retriever or get_retriever(cfg=settings)
 
-    results = rag_retriever.retrieve(
+    results = await asyncio.to_thread(
+        rag_retriever.retrieve,
         query=request.query,
         strategy=request.strategy,
         retrieve_k=request.retrieve_k,
@@ -419,6 +438,7 @@ async def answer_question(request: QueryRequest, raw_request: Request):
         doc_ids=request.doc_ids,
         use_reranker=request.use_reranker,
         retrieval_mode=request.retrieval_mode,
+        rrf_k=request.rrf_k,
     )
 
     req_id = getattr(raw_request.state, "request_id", None)

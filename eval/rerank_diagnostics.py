@@ -445,8 +445,10 @@ def generate_diagnostics_report(res: Dict[str, Any], output_path: Path) -> None:
         "are caused by **same-article neighbor passages outranking the gold passage**. Cross-encoders score fine-grained "
         "semantic interaction without corpus-level inverse document frequency (IDF) penalties, preferring dense topical passages "
         "from the same Wikipedia article that contain broader thematic coverage with the question prompt.\n"
-        f"- **Sequence Truncation:** **Zero passages** exceeded the {res['truncation_stats']['max_seq_length']}-token context window "
-        "of `bge-reranker-base` (max corpus length was 415 tokens)."
+        f"- **Sequence Truncation:** **{res['truncation_stats']['corpus_over_512']} corpus passages** "
+        f"exceeded the {res['truncation_stats']['max_seq_length']}-token context window "
+        f"of `bge-reranker-base` (max corpus length: {res['truncation_stats']['corpus_len_max']} tokens), "
+        f"and **{res['truncation_stats']['demoted_pairs_over_512']} demoted query+passage pairs** exceeded it."
     )
     lines.append("")
     lines.append("---")
@@ -561,11 +563,10 @@ def generate_diagnostics_report(res: Dict[str, Any], output_path: Path) -> None:
 
     sample_demotions = res["demotions"][:8]
     for idx, d in enumerate(sample_demotions, start=1):
-        same_art = (
-            "Yes (Same Wikipedia Article)"
-            if d["gold_title"].lower() in d["post_top1_title"].lower()
-            else "No (Different Article)"
-        )
+        gold_title_l = d["gold_title"].lower()
+        pref_title_l = d["post_top1_title"].lower()
+        is_same_art = gold_title_l in pref_title_l or pref_title_l in gold_title_l
+        same_art = "Yes (Same Wikipedia Article)" if is_same_art else "No (Different Article)"
         lines.append(f"### Case {idx}: Query `{d['query_id']}`")
         lines.append(f'- **Query:** "{d["query"]}"')
         lines.append(f"- **Same-Article Demotion:** {same_art}")
@@ -580,11 +581,19 @@ def generate_diagnostics_report(res: Dict[str, Any], output_path: Path) -> None:
         )
         lines.append(f"> {d['post_top1_text'][:350]}...")
         lines.append("")
-        lines.append(
-            f"**Diagnostic Takeaway:** The cross-encoder scored the preferred passage higher because it shares the same "
-            f"article entity context (*{d['post_top1_title']}*) and contains dense lexical co-occurrences with the query phrasing, "
-            f"even though the gold passage contains the exact ground-truth answer span."
-        )
+        if is_same_art:
+            takeaway = (
+                f"The cross-encoder scored the preferred passage higher because it shares the same "
+                f"article entity context (*{d['post_top1_title']}*) and contains dense lexical co-occurrences with the query phrasing, "
+                f"even though the gold passage contains the exact ground-truth answer span."
+            )
+        else:
+            takeaway = (
+                f"The cross-encoder scored the preferred passage from a different article (*{d['post_top1_title']}*) higher "
+                f"due to superficial lexical or structural overlap with the query phrasing, outranking the gold passage "
+                f"(*{d['gold_title']}*) that contains the exact ground-truth answer span."
+            )
+        lines.append(f"**Diagnostic Takeaway:** {takeaway}")
         lines.append("")
 
     lines.append("---")
@@ -599,7 +608,7 @@ def generate_diagnostics_report(res: Dict[str, Any], output_path: Path) -> None:
         "paragraph with broad thematic overlap as more 'relevant' to the general question than the specific paragraph containing "
         "the short 2-word answer.\n"
         "3. **Optimal Retrieval Strategy:** For single-hop factoid QA tasks with dense lexical anchors, pure Hybrid RRF or "
-        "interpolated scoring (alpha=0.4-0.6) outperforms a pure greedy cross-encoder applied over all 20 candidates."
+        "interpolated scoring (alpha=0.7-0.8) outperforms a pure greedy cross-encoder applied over all 20 candidates."
     )
     lines.append("")
 

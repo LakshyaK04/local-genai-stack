@@ -109,14 +109,14 @@ def test_ready_endpoint(client):
 
 
 def test_upload_invalid_extension(client, tmp_path: Path):
-    """POST /documents with non-pdf/docx file returns 400."""
-    txt_file = tmp_path / "test.txt"
-    txt_file.write_text("Hello world")
+    """POST /documents with unsupported file extension returns 400."""
+    csv_file = tmp_path / "test.csv"
+    csv_file.write_text("col1,col2\n1,2\n")
 
-    with open(txt_file, "rb") as f:
+    with open(csv_file, "rb") as f:
         resp = client.post(
             "/documents",
-            files={"file": ("test.txt", f, "text/plain")},
+            files={"file": ("test.csv", f, "text/csv")},
         )
     assert resp.status_code == 400
     assert "Unsupported file format" in resp.json()["detail"]

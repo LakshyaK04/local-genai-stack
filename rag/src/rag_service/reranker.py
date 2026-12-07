@@ -1,4 +1,4 @@
-"""Cross-encoder re-ranking module using BAAI/bge-reranker-base per Section 5.5."""
+"""Cross-encoder re-ranking module using BAAI/bge-reranker-base."""
 
 import logging
 from typing import Any, Dict, List, Optional
@@ -28,11 +28,6 @@ class Reranker:
         """Score candidate chunks against query and return top_k sorted by rerank_score."""
         if not candidates:
             return []
-
-        if len(candidates) <= 1:
-            if candidates:
-                candidates[0]["rerank_score"] = 1.0
-            return candidates[:top_k]
 
         # Prepare sentence pairs
         pairs = [[query, c["text"]] for c in candidates]

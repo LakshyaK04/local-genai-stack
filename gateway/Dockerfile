@@ -33,7 +33,7 @@ ENV VIRTUAL_ENV=/opt/venv \
 
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
-RUN uv pip install --no-cache -e .
+RUN uv pip install --no-cache .
 RUN python -m spacy download en_core_web_sm || true
 
 # ------------------------------------------------------------------------------

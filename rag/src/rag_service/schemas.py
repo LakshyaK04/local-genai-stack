@@ -71,7 +71,7 @@ class QueryResultItem(BaseModel):
     page: int
     strategy: str
     dense_score: float
-    rerank_score: float
+    rerank_score: Optional[float] = None
     bm25_score: Optional[float] = None
     rrf_score: Optional[float] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
@@ -94,7 +94,7 @@ class SourceItem(BaseModel):
     page: int
     strategy: str
     dense_score: float
-    rerank_score: float
+    rerank_score: Optional[float] = None
     bm25_score: Optional[float] = None
     rrf_score: Optional[float] = None
     text: str

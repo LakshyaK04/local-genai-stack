@@ -4,7 +4,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from threading import Thread
-from typing import AsyncIterator, Dict, List, Tuple
+from typing import Any, AsyncIterator, Dict, List, Tuple
 
 import torch
 from transformers import (
@@ -40,8 +40,8 @@ class HFLocalBackend(LLMBackend):
         self.model_id = config.MODEL_ID
         self.quantize = config.QUANTIZE
         self.max_context = config.MAX_CONTEXT_LENGTH
-        self.tokenizer = None
-        self.model = None
+        self.tokenizer: Any = None
+        self.model: Any = None
         self._semaphore = asyncio.Semaphore(1)
         self._queue_size = 0
         self._max_queue = getattr(config, "INFERENCE_MAX_QUEUE_SIZE", 10)
@@ -308,6 +308,8 @@ class HFLocalBackend(LLMBackend):
                         self.model.generate(**generate_kwargs)
                 except Exception as exc:
                     loop.call_soon_threadsafe(queue.put_nowait, exc)
+                finally:
+                    streamer.end()
 
             def stream_tokens():
                 try:

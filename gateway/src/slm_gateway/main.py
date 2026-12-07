@@ -1,7 +1,9 @@
 """SLM Gateway — OpenAI-compatible FastAPI application."""
 
+import asyncio
 import json
 import logging
+import secrets
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -36,7 +38,7 @@ from .schemas import (
 )
 from .telemetry import telemetry
 
-# Configure logging per rule 7: use logging, not print
+# Configure application logging
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -47,7 +49,7 @@ logger = logging.getLogger(__name__)
 # Lifespan context manager: loads dependencies into app.state
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load model backend, PII redactor, and intent router once at startup per rule 5."""
+    """Load model backend, PII redactor, and intent router once at startup."""
     if getattr(app.state, "pii_redactor", None) is None:
         logger.info("Initializing SLM Gateway PII redactor...")
         try:
@@ -228,12 +230,13 @@ async def generic_exception_handler(request: Request, exc: Exception):
     req_id = getattr(request.state, "request_id", None)
     headers = {"X-Request-ID": req_id} if req_id else {}
     logger.error("Internal server error [%s]: %s", req_id or "unknown", str(exc), exc_info=True)
+    message = str(exc) if settings.DEBUG else "An internal server error occurred."
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         headers=headers,
         content={
             "error": {
-                "message": str(exc),
+                "message": message,
                 "type": "server_error",
                 "code": 500,
                 "request_id": req_id,
@@ -271,20 +274,13 @@ async def health():
 
 @app.get("/ready")
 async def ready(request: Request):
-    """Readiness probe: 200 only when model backend and router are fully loaded per section 4."""
+    """Readiness probe: 200 only when model backend and router are fully loaded."""
     router = getattr(request.app.state, "router", None)
-    if router is None:
-        try:
-            router = get_router(settings)
-            request.app.state.router = router
-        except Exception as e:
-            logger.warning("Router not initialized yet: %s", e)
-
     backend = getattr(request.app.state, "backend", None)
     backend_ready = backend is not None and backend.is_ready()
     router_ready = router is not None
 
-    if backend_ready and router_ready:
+    if backend is not None and backend_ready and router_ready:
         return {
             "status": "ready",
             "backend": backend.get_model_name(),
@@ -324,7 +320,7 @@ async def metrics():
 
 
 def verify_api_key(authorization: Optional[str] = Header(None)) -> None:
-    """Validate Bearer token if GATEWAY_API_KEY is configured per section 4."""
+    """Validate Bearer token if GATEWAY_API_KEY is configured."""
     if not settings.GATEWAY_API_KEY:
         return
     if not authorization or not authorization.startswith("Bearer "):
@@ -339,7 +335,7 @@ def verify_api_key(authorization: Optional[str] = Header(None)) -> None:
             },
         )
     token = authorization.split("Bearer ", 1)[1].strip()
-    if token != settings.GATEWAY_API_KEY:
+    if not secrets.compare_digest(token, settings.GATEWAY_API_KEY):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={
@@ -413,7 +409,6 @@ async def chat_completions(
         selected_strategy = strat
 
     t0 = time.perf_counter()
-    telemetry.inc_active_requests()
     req_id = getattr(raw_request.state, "request_id", None)
 
     # Request size limits: message count and message character limits
@@ -445,96 +440,201 @@ async def chat_completions(
                 },
             )
 
-    # 1. Redact PII from all user-supplied text paths (user, system, assistant)
-    total_redactions = 0
-    sanitized_messages = []
-    redactor = getattr(raw_request.app.state, "pii_redactor", None) or get_redactor(settings)
+    telemetry.inc_active_requests()
+    stream_handed_off = False
+    try:
+        # 1. Redact PII from all user-supplied text paths (user, system, assistant)
+        total_redactions = 0
+        sanitized_messages = []
+        redactor = getattr(raw_request.app.state, "pii_redactor", None)
+        if redactor is None and settings.PII_FAIL_MODE != "open":
+            redactor = get_redactor(settings)
 
-    for message in request.messages:
-        msg_dict = message.model_dump()
-        role = msg_dict.get("role", "")
-        if role in ("user", "system", "assistant"):
-            try:
-                redacted_content, count = redactor.redact(msg_dict.get("content", ""))
-                msg_dict["content"] = redacted_content
-                total_redactions += count
-            except PIIRedactionError as e:
-                logger.error("PII redaction failed in fail-closed mode: %s", str(e))
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail={
-                        "error": {
-                            "message": f"PII redaction failed: {str(e)}",
-                            "type": "pii_redaction_error",
-                            "code": 500,
-                            "request_id": req_id,
-                        }
-                    },
-                )
-        sanitized_messages.append(msg_dict)
-
-    # 2. Semantic Intent Routing
-    x_routing: Optional[dict] = None
-    bypass = x_bypass_router is not None and x_bypass_router.strip().lower() in ("true", "1")
-
-    if bypass:
-        x_routing = {
-            "intent": "bypass",
-            "confidence": 1.0,
-            "route": "hf_local",
-            "latency_ms": 0.0,
-        }
-    else:
-        # Extract latest user message for classification
-        user_queries = [m.get("content", "") for m in sanitized_messages if m.get("role") == "user"]
-        query_to_route = user_queries[-1] if user_queries else ""
-
-        router = getattr(raw_request.app.state, "router", None) or get_router(settings)
-        route_result = router.classify(query_to_route)
-        x_routing = route_result.to_dict()
-
-        # Apply intent effects: 'rag' calls the RAG service if documents are indexed
-        if route_result.intent == "rag":
-            rag_cli = getattr(raw_request.app.state, "rag_client", None) or RAGClient(settings)
-            has_docs, check_err = await rag_cli.has_indexed_documents(request_id=req_id)
-            if not has_docs:
-                if check_err == "no_documents_indexed":
-                    x_routing["warning"] = (
-                        "No documents indexed in RAG service; fell back to local model."
+        for message in request.messages:
+            msg_dict = message.model_dump()
+            role = msg_dict.get("role", "")
+            if redactor is not None and role in ("user", "system", "assistant"):
+                try:
+                    redacted_content, count = await asyncio.to_thread(
+                        redactor.redact, msg_dict.get("content", "")
                     )
+                    msg_dict["content"] = redacted_content
+                    total_redactions += count
+                except PIIRedactionError as e:
+                    logger.error("PII redaction failed in fail-closed mode: %s", str(e))
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail={
+                            "error": {
+                                "message": f"PII redaction failed: {str(e)}",
+                                "type": "pii_redaction_error",
+                                "code": 500,
+                                "request_id": req_id,
+                            }
+                        },
+                    )
+            sanitized_messages.append(msg_dict)
+
+        # 2. Semantic Intent Routing
+        x_routing: Optional[dict] = None
+        bypass = x_bypass_router is not None and x_bypass_router.strip().lower() in ("true", "1")
+
+        if bypass:
+            x_routing = {
+                "intent": "bypass",
+                "confidence": 1.0,
+                "route": "hf_local",
+                "latency_ms": 0.0,
+            }
+        else:
+            # Extract latest user message for classification
+            user_queries = [
+                m.get("content", "") for m in sanitized_messages if m.get("role") == "user"
+            ]
+            query_to_route = user_queries[-1] if user_queries else ""
+
+            router = getattr(raw_request.app.state, "router", None) or get_router(settings)
+            route_result = await asyncio.to_thread(router.classify, query_to_route)
+            x_routing = route_result.to_dict()
+
+            # Apply intent effects: 'rag' calls the RAG service if documents are indexed
+            if route_result.intent == "rag":
+                rag_cli = getattr(raw_request.app.state, "rag_client", None) or RAGClient(settings)
+                has_docs, check_err = await rag_cli.has_indexed_documents(request_id=req_id)
+                if not has_docs:
+                    if check_err == "no_documents_indexed":
+                        x_routing["warning"] = (
+                            "No documents indexed in RAG service; fell back to local model."
+                        )
+                    else:
+                        x_routing["warning"] = (
+                            f"RAG service unavailable ({check_err}); fell back to local model."
+                        )
+                    x_routing["route"] = "hf_local"
                 else:
-                    x_routing["warning"] = (
-                        f"RAG service unavailable ({check_err}); fell back to local model."
+                    model_name = request.model or "rag-pipeline"
+
+                    # True token streaming when requested and enabled
+                    if (
+                        request.stream
+                        and getattr(settings, "RAG_STREAMING_ENABLED", True)
+                        and hasattr(rag_cli, "stream_answer")
+                    ):
+                        x_routing["route"] = "rag_service"
+
+                        async def stream_rag_live_tokens():
+                            chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+                            created = int(time.time())
+                            first_chunk = True
+                            sent_stop = False
+                            try:
+                                async for item in rag_cli.stream_answer(
+                                    query=query_to_route,
+                                    strategy=selected_strategy,
+                                    request_id=req_id,
+                                ):
+                                    if "error" in item:
+                                        logger.warning("RAG streaming error: %s", item["error"])
+                                        break
+                                    if item.get("done"):
+                                        break
+
+                                    if first_chunk:
+                                        meta_chunk = ChatCompletionChunk(
+                                            id=chunk_id,
+                                            created=created,
+                                            model=model_name,
+                                            choices=[
+                                                ChatCompletionChunkChoice(
+                                                    index=0,
+                                                    delta=ChatCompletionChunkDelta(
+                                                        role="assistant", content=""
+                                                    ),
+                                                    finish_reason=None,
+                                                )
+                                            ],
+                                            x_routing=x_routing,
+                                            x_pii={"redactions": total_redactions},
+                                            x_sources=item.get("x_sources", []),
+                                        )
+                                        yield f"data: {meta_chunk.model_dump_json()}\n\n"
+                                        first_chunk = False
+
+                                    choices = item.get("choices", [])
+                                    if choices:
+                                        delta = choices[0].get("delta", {})
+                                        content_tok = delta.get("content", "")
+                                        finish = choices[0].get("finish_reason")
+                                        if finish == "stop":
+                                            sent_stop = True
+                                        if content_tok or finish:
+                                            chunk = ChatCompletionChunk(
+                                                id=chunk_id,
+                                                created=created,
+                                                model=model_name,
+                                                choices=[
+                                                    ChatCompletionChunkChoice(
+                                                        index=0,
+                                                        delta=ChatCompletionChunkDelta(
+                                                            content=content_tok
+                                                            if content_tok
+                                                            else None
+                                                        ),
+                                                        finish_reason=finish,
+                                                    )
+                                                ],
+                                            )
+                                            yield f"data: {chunk.model_dump_json()}\n\n"
+
+                                if not sent_stop:
+                                    stop_chunk = ChatCompletionChunk(
+                                        id=chunk_id,
+                                        created=created,
+                                        model=model_name,
+                                        choices=[
+                                            ChatCompletionChunkChoice(
+                                                index=0,
+                                                delta=ChatCompletionChunkDelta(),
+                                                finish_reason="stop",
+                                            )
+                                        ],
+                                    )
+                                    yield f"data: {stop_chunk.model_dump_json()}\n\n"
+                                yield "data: [DONE]\n\n"
+                            finally:
+                                telemetry.dec_active_requests()
+                                telemetry.record_pii_redactions(total_redactions)
+                                telemetry.record_request("rag", 200, time.perf_counter() - t0)
+
+                        stream_handed_off = True
+                        return StreamingResponse(
+                            stream_rag_live_tokens(), media_type="text/event-stream"
+                        )
+
+                    # Non-streaming or fallback generate-then-replay
+                    rag_resp, rag_err = await rag_cli.get_answer(
+                        query=query_to_route,
+                        strategy=selected_strategy,
+                        request_id=req_id,
                     )
-                x_routing["route"] = "hf_local"
-            else:
-                model_name = request.model or "rag-pipeline"
+                    if rag_err or not rag_resp:
+                        x_routing["warning"] = (
+                            f"RAG answer generation failed ({rag_err}); fell back to local model."
+                        )
+                        x_routing["route"] = "hf_local"
+                    else:
+                        x_routing["route"] = "rag_service"
+                        rag_content = rag_resp.get("answer", "")
+                        rag_sources = rag_resp.get("sources", [])
+                        raw_usage = rag_resp.get("usage", {})
 
-                # True token streaming when requested and enabled
-                if (
-                    request.stream
-                    and getattr(settings, "RAG_STREAMING_ENABLED", True)
-                    and hasattr(rag_cli, "stream_answer")
-                ):
-                    x_routing["route"] = "rag_service"
+                        if request.stream:
 
-                    async def stream_rag_live_tokens():
-                        chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-                        created = int(time.time())
-                        first_chunk = True
-                        try:
-                            async for item in rag_cli.stream_answer(
-                                query=query_to_route,
-                                strategy=selected_strategy,
-                                request_id=req_id,
-                            ):
-                                if "error" in item:
-                                    logger.warning("RAG streaming error: %s", item["error"])
-                                    break
-                                if item.get("done"):
-                                    break
-
-                                if first_chunk:
+                            async def stream_rag_chunks():
+                                chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+                                created = int(time.time())
+                                try:
+                                    # Initial chunk with metadata
                                     meta_chunk = ChatCompletionChunk(
                                         id=chunk_id,
                                         created=created,
@@ -550,17 +650,14 @@ async def chat_completions(
                                         ],
                                         x_routing=x_routing,
                                         x_pii={"redactions": total_redactions},
-                                        x_sources=item.get("x_sources", []),
+                                        x_sources=rag_sources,
                                     )
                                     yield f"data: {meta_chunk.model_dump_json()}\n\n"
-                                    first_chunk = False
 
-                                choices = item.get("choices", [])
-                                if choices:
-                                    delta = choices[0].get("delta", {})
-                                    content_tok = delta.get("content", "")
-                                    finish = choices[0].get("finish_reason")
-                                    if content_tok or finish:
+                                    import re
+
+                                    tokens = re.findall(r"\S+|\s+", rag_content)
+                                    for t in tokens:
                                         chunk = ChatCompletionChunk(
                                             id=chunk_id,
                                             created=created,
@@ -568,345 +665,259 @@ async def chat_completions(
                                             choices=[
                                                 ChatCompletionChunkChoice(
                                                     index=0,
-                                                    delta=ChatCompletionChunkDelta(
-                                                        content=content_tok if content_tok else None
-                                                    ),
-                                                    finish_reason=finish,
+                                                    delta=ChatCompletionChunkDelta(content=t),
+                                                    finish_reason=None,
                                                 )
                                             ],
                                         )
                                         yield f"data: {chunk.model_dump_json()}\n\n"
 
-                            stop_chunk = ChatCompletionChunk(
-                                id=chunk_id,
-                                created=created,
-                                model=model_name,
-                                choices=[
-                                    ChatCompletionChunkChoice(
-                                        index=0,
-                                        delta=ChatCompletionChunkDelta(),
-                                        finish_reason="stop",
-                                    )
-                                ],
-                            )
-                            yield f"data: {stop_chunk.model_dump_json()}\n\n"
-                            yield "data: [DONE]\n\n"
-                        finally:
-                            telemetry.dec_active_requests()
-                            telemetry.record_pii_redactions(total_redactions)
-                            telemetry.record_request("rag", 200, time.perf_counter() - t0)
-
-                    return StreamingResponse(
-                        stream_rag_live_tokens(), media_type="text/event-stream"
-                    )
-
-                # Non-streaming or fallback generate-then-replay
-                rag_resp, rag_err = await rag_cli.get_answer(
-                    query=query_to_route,
-                    strategy=selected_strategy,
-                    request_id=req_id,
-                )
-                if rag_err or not rag_resp:
-                    x_routing["warning"] = (
-                        f"RAG answer generation failed ({rag_err}); fell back to local model."
-                    )
-                    x_routing["route"] = "hf_local"
-                else:
-                    x_routing["route"] = "rag_service"
-                    rag_content = rag_resp.get("answer", "")
-                    rag_sources = rag_resp.get("sources", [])
-                    raw_usage = rag_resp.get("usage", {})
-
-                    if request.stream:
-
-                        async def stream_rag_chunks():
-                            chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-                            created = int(time.time())
-                            try:
-                                # Initial chunk with metadata
-                                meta_chunk = ChatCompletionChunk(
-                                    id=chunk_id,
-                                    created=created,
-                                    model=model_name,
-                                    choices=[
-                                        ChatCompletionChunkChoice(
-                                            index=0,
-                                            delta=ChatCompletionChunkDelta(
-                                                role="assistant", content=""
-                                            ),
-                                            finish_reason=None,
-                                        )
-                                    ],
-                                    x_routing=x_routing,
-                                    x_pii={"redactions": total_redactions},
-                                    x_sources=rag_sources,
-                                )
-                                yield f"data: {meta_chunk.model_dump_json()}\n\n"
-
-                                import re
-
-                                tokens = re.findall(r"\S+|\s+", rag_content)
-                                for t in tokens:
-                                    chunk = ChatCompletionChunk(
+                                    stop_chunk = ChatCompletionChunk(
                                         id=chunk_id,
                                         created=created,
                                         model=model_name,
                                         choices=[
                                             ChatCompletionChunkChoice(
                                                 index=0,
-                                                delta=ChatCompletionChunkDelta(content=t),
-                                                finish_reason=None,
+                                                delta=ChatCompletionChunkDelta(),
+                                                finish_reason="stop",
                                             )
                                         ],
                                     )
-                                    yield f"data: {chunk.model_dump_json()}\n\n"
+                                    yield f"data: {stop_chunk.model_dump_json()}\n\n"
+                                    yield "data: [DONE]\n\n"
+                                finally:
+                                    telemetry.dec_active_requests()
+                                    telemetry.record_pii_redactions(total_redactions)
+                                    telemetry.record_request("rag", 200, time.perf_counter() - t0)
 
-                                stop_chunk = ChatCompletionChunk(
-                                    id=chunk_id,
-                                    created=created,
-                                    model=model_name,
-                                    choices=[
-                                        ChatCompletionChunkChoice(
-                                            index=0,
-                                            delta=ChatCompletionChunkDelta(),
-                                            finish_reason="stop",
-                                        )
-                                    ],
+                            stream_handed_off = True
+                            return StreamingResponse(
+                                stream_rag_chunks(), media_type="text/event-stream"
+                            )
+
+                        telemetry.record_pii_redactions(total_redactions)
+                        telemetry.record_tokens(
+                            raw_usage.get("prompt_tokens", 0),
+                            raw_usage.get("completion_tokens", 0),
+                        )
+                        telemetry.record_request("rag", 200, time.perf_counter() - t0)
+
+                        return ChatCompletionResponse(
+                            model=model_name,
+                            choices=[
+                                Choice(
+                                    index=0,
+                                    message=ChoiceMessage(role="assistant", content=rag_content),
+                                    finish_reason="stop",
                                 )
-                                yield f"data: {stop_chunk.model_dump_json()}\n\n"
-                                yield "data: [DONE]\n\n"
-                            finally:
-                                telemetry.dec_active_requests()
-                                telemetry.record_pii_redactions(total_redactions)
-                                telemetry.record_request("rag", 200, time.perf_counter() - t0)
-
-                        return StreamingResponse(
-                            stream_rag_chunks(), media_type="text/event-stream"
+                            ],
+                            usage=Usage(
+                                prompt_tokens=raw_usage.get("prompt_tokens", 0),
+                                completion_tokens=raw_usage.get("completion_tokens", 0),
+                                total_tokens=raw_usage.get("total_tokens", 0),
+                            ),
+                            x_routing=x_routing,
+                            x_pii={"redactions": total_redactions},
+                            x_sources=rag_sources,
                         )
 
-                    telemetry.dec_active_requests()
-                    telemetry.record_pii_redactions(total_redactions)
-                    telemetry.record_tokens(
-                        raw_usage.get("prompt_tokens", 0),
-                        raw_usage.get("completion_tokens", 0),
-                    )
-                    telemetry.record_request("rag", 200, time.perf_counter() - t0)
+        model_name = request.model or backend.get_model_name()
 
-                    return ChatCompletionResponse(
+        if request.stream:
+
+            async def stream_local_chunks():
+                chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+                created = int(time.time())
+                is_first = True
+                try:
+                    async for token_text in backend.generate_stream(
+                        messages=sanitized_messages,
+                        temperature=request.temperature,
+                        top_p=request.top_p,
+                        max_tokens=request.max_tokens,
+                    ):
+                        if is_first:
+                            chunk = ChatCompletionChunk(
+                                id=chunk_id,
+                                created=created,
+                                model=model_name,
+                                choices=[
+                                    ChatCompletionChunkChoice(
+                                        index=0,
+                                        delta=ChatCompletionChunkDelta(
+                                            role="assistant", content=token_text
+                                        ),
+                                        finish_reason=None,
+                                    )
+                                ],
+                                x_routing=x_routing,
+                                x_pii={"redactions": total_redactions},
+                            )
+                            is_first = False
+                        else:
+                            chunk = ChatCompletionChunk(
+                                id=chunk_id,
+                                created=created,
+                                model=model_name,
+                                choices=[
+                                    ChatCompletionChunkChoice(
+                                        index=0,
+                                        delta=ChatCompletionChunkDelta(content=token_text),
+                                        finish_reason=None,
+                                    )
+                                ],
+                            )
+                        yield f"data: {chunk.model_dump_json()}\n\n"
+
+                    stop_chunk = ChatCompletionChunk(
+                        id=chunk_id,
+                        created=created,
                         model=model_name,
                         choices=[
-                            Choice(
+                            ChatCompletionChunkChoice(
                                 index=0,
-                                message=ChoiceMessage(role="assistant", content=rag_content),
+                                delta=ChatCompletionChunkDelta(),
                                 finish_reason="stop",
                             )
                         ],
-                        usage=Usage(
-                            prompt_tokens=raw_usage.get("prompt_tokens", 0),
-                            completion_tokens=raw_usage.get("completion_tokens", 0),
-                            total_tokens=raw_usage.get("total_tokens", 0),
-                        ),
-                        x_routing=x_routing,
-                        x_pii={"redactions": total_redactions},
-                        x_sources=rag_sources,
+                    )
+                    yield f"data: {stop_chunk.model_dump_json()}\n\n"
+                    yield "data: [DONE]\n\n"
+                except InferenceQueueFullError as e:
+                    logger.warning("Streaming inference queue capacity exceeded: %s", str(e))
+                    err_payload = json.dumps(
+                        {
+                            "error": {
+                                "message": str(e),
+                                "type": "server_overloaded",
+                                "code": 503,
+                                "request_id": req_id,
+                            }
+                        }
+                    )
+                    yield f"data: {err_payload}\n\n"
+                    yield "data: [DONE]\n\n"
+                except InferenceTimeoutError as e:
+                    logger.warning("Streaming inference queue timeout: %s", str(e))
+                    err_payload = json.dumps(
+                        {
+                            "error": {
+                                "message": str(e),
+                                "type": "timeout",
+                                "code": 504,
+                                "request_id": req_id,
+                            }
+                        }
+                    )
+                    yield f"data: {err_payload}\n\n"
+                    yield "data: [DONE]\n\n"
+                except Exception as e:
+                    logger.error("Streaming generation failed: %s", str(e), exc_info=True)
+                    err_payload = json.dumps(
+                        {
+                            "error": {
+                                "message": str(e),
+                                "type": "generation_error",
+                                "code": 500,
+                                "request_id": req_id,
+                            }
+                        }
+                    )
+                    yield f"data: {err_payload}\n\n"
+                    yield "data: [DONE]\n\n"
+                finally:
+                    telemetry.dec_active_requests()
+                    telemetry.record_pii_redactions(total_redactions)
+                    telemetry.record_request(
+                        x_routing.get("intent", "general") if x_routing else "general",
+                        200,
+                        time.perf_counter() - t0,
                     )
 
-    model_name = request.model or backend.get_model_name()
+            stream_handed_off = True
+            return StreamingResponse(stream_local_chunks(), media_type="text/event-stream")
 
-    if request.stream:
-
-        async def stream_local_chunks():
-            chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-            created = int(time.time())
-            is_first = True
-            try:
-                async for token_text in backend.generate_stream(
-                    messages=sanitized_messages,
-                    temperature=request.temperature,
-                    top_p=request.top_p,
-                    max_tokens=request.max_tokens,
-                ):
-                    if is_first:
-                        chunk = ChatCompletionChunk(
-                            id=chunk_id,
-                            created=created,
-                            model=model_name,
-                            choices=[
-                                ChatCompletionChunkChoice(
-                                    index=0,
-                                    delta=ChatCompletionChunkDelta(
-                                        role="assistant", content=token_text
-                                    ),
-                                    finish_reason=None,
-                                )
-                            ],
-                            x_routing=x_routing,
-                            x_pii={"redactions": total_redactions},
-                        )
-                        is_first = False
-                    else:
-                        chunk = ChatCompletionChunk(
-                            id=chunk_id,
-                            created=created,
-                            model=model_name,
-                            choices=[
-                                ChatCompletionChunkChoice(
-                                    index=0,
-                                    delta=ChatCompletionChunkDelta(content=token_text),
-                                    finish_reason=None,
-                                )
-                            ],
-                        )
-                    yield f"data: {chunk.model_dump_json()}\n\n"
-
-                stop_chunk = ChatCompletionChunk(
-                    id=chunk_id,
-                    created=created,
-                    model=model_name,
-                    choices=[
-                        ChatCompletionChunkChoice(
-                            index=0,
-                            delta=ChatCompletionChunkDelta(),
-                            finish_reason="stop",
-                        )
-                    ],
-                )
-                yield f"data: {stop_chunk.model_dump_json()}\n\n"
-                yield "data: [DONE]\n\n"
-            except InferenceQueueFullError as e:
-                logger.warning("Streaming inference queue capacity exceeded: %s", str(e))
-                err_payload = json.dumps(
-                    {
-                        "error": {
-                            "message": str(e),
-                            "type": "server_overloaded",
-                            "code": 503,
-                            "request_id": req_id,
-                        }
+        try:
+            content, prompt_tokens, completion_tokens, finish_reason = await backend.generate(
+                messages=sanitized_messages,
+                temperature=request.temperature,
+                top_p=request.top_p,
+                max_tokens=request.max_tokens,
+            )
+        except InferenceQueueFullError as e:
+            logger.warning("Inference queue capacity exceeded: %s", str(e))
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error": {
+                        "message": str(e),
+                        "type": "server_overloaded",
+                        "code": 503,
+                        "request_id": req_id,
                     }
-                )
-                yield f"data: {err_payload}\n\n"
-                yield "data: [DONE]\n\n"
-            except InferenceTimeoutError as e:
-                logger.warning("Streaming inference queue timeout: %s", str(e))
-                err_payload = json.dumps(
-                    {
-                        "error": {
-                            "message": str(e),
-                            "type": "timeout",
-                            "code": 503,
-                            "request_id": req_id,
-                        }
+                },
+            )
+        except InferenceTimeoutError as e:
+            logger.warning("Inference queue timeout: %s", str(e))
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail={
+                    "error": {
+                        "message": str(e),
+                        "type": "timeout",
+                        "code": 504,
+                        "request_id": req_id,
                     }
-                )
-                yield f"data: {err_payload}\n\n"
-                yield "data: [DONE]\n\n"
-            except Exception as e:
-                logger.error("Streaming generation failed: %s", str(e), exc_info=True)
-                err_payload = json.dumps(
-                    {
-                        "error": {
-                            "message": str(e),
-                            "type": "generation_error",
-                            "code": 500,
-                            "request_id": req_id,
-                        }
+                },
+            )
+        except Exception as e:
+            logger.error("Generation failed: %s", str(e), exc_info=True)
+            telemetry.record_request(
+                x_routing.get("intent", "general") if x_routing else "general",
+                500,
+                time.perf_counter() - t0,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={
+                    "error": {
+                        "message": f"Generation failed: {str(e)}",
+                        "type": "generation_error",
+                        "code": 500,
+                        "request_id": req_id,
                     }
-                )
-                yield f"data: {err_payload}\n\n"
-                yield "data: [DONE]\n\n"
-            finally:
-                telemetry.dec_active_requests()
-                telemetry.record_pii_redactions(total_redactions)
-                telemetry.record_request(
-                    x_routing.get("intent", "general") if x_routing else "general",
-                    200,
-                    time.perf_counter() - t0,
-                )
+                },
+            )
 
-        return StreamingResponse(stream_local_chunks(), media_type="text/event-stream")
-
-    try:
-        content, prompt_tokens, completion_tokens, finish_reason = await backend.generate(
-            messages=sanitized_messages,
-            temperature=request.temperature,
-            top_p=request.top_p,
-            max_tokens=request.max_tokens,
-        )
-    except InferenceQueueFullError as e:
-        logger.warning("Inference queue capacity exceeded: %s", str(e))
-        telemetry.dec_active_requests()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "error": {
-                    "message": str(e),
-                    "type": "server_overloaded",
-                    "code": 503,
-                    "request_id": req_id,
-                }
-            },
-        )
-    except InferenceTimeoutError as e:
-        logger.warning("Inference queue timeout: %s", str(e))
-        telemetry.dec_active_requests()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "error": {
-                    "message": str(e),
-                    "type": "timeout",
-                    "code": 503,
-                    "request_id": req_id,
-                }
-            },
-        )
-    except Exception as e:
-        logger.error("Generation failed: %s", str(e), exc_info=True)
-        telemetry.dec_active_requests()
+        telemetry.record_pii_redactions(total_redactions)
+        telemetry.record_tokens(prompt_tokens, completion_tokens)
         telemetry.record_request(
             x_routing.get("intent", "general") if x_routing else "general",
-            500,
+            200,
             time.perf_counter() - t0,
         )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "error": {
-                    "message": f"Generation failed: {str(e)}",
-                    "type": "generation_error",
-                    "code": 500,
-                    "request_id": req_id,
-                }
-            },
+
+        return ChatCompletionResponse(
+            model=model_name,
+            choices=[
+                Choice(
+                    index=0,
+                    message=ChoiceMessage(role="assistant", content=content),
+                    finish_reason=finish_reason,
+                )
+            ],
+            usage=Usage(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=prompt_tokens + completion_tokens,
+            ),
+            x_routing=x_routing,
+            x_pii={"redactions": total_redactions},
         )
-
-    telemetry.dec_active_requests()
-    telemetry.record_pii_redactions(total_redactions)
-    telemetry.record_tokens(prompt_tokens, completion_tokens)
-    telemetry.record_request(
-        x_routing.get("intent", "general") if x_routing else "general",
-        200,
-        time.perf_counter() - t0,
-    )
-
-    return ChatCompletionResponse(
-        model=model_name,
-        choices=[
-            Choice(
-                index=0,
-                message=ChoiceMessage(role="assistant", content=content),
-                finish_reason=finish_reason,
-            )
-        ],
-        usage=Usage(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=prompt_tokens + completion_tokens,
-        ),
-        x_routing=x_routing,
-        x_pii={"redactions": total_redactions},
-    )
+    finally:
+        if not stream_handed_off:
+            telemetry.dec_active_requests()
 
 
 # ============================================================
@@ -915,9 +926,10 @@ async def chat_completions(
 # or monkeypatching attributes seamlessly read/write app.state.
 # ============================================================
 import sys
+from types import ModuleType
 
 
-class _GatewayModule(sys.modules[__name__].__class__):
+class _GatewayModule(ModuleType):
     @property
     def backend(self):
         return getattr(app.state, "backend", None)

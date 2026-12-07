@@ -1,6 +1,6 @@
 """Persistent ChromaDB vector store with one collection per chunking strategy.
 
-Per Section 5.5:
+Design:
 - One collection per strategy: chunks_character, chunks_structure, chunks_semantic
 - Metadata: doc_id, source, page, chunk_id, strategy
 - Persisted on disk so service restarts retain all index data.
@@ -9,7 +9,7 @@ Per Section 5.5:
 import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union, cast
 
 import chromadb
 
@@ -83,8 +83,8 @@ class ChromaStore:
         col.upsert(
             ids=ids,
             documents=texts,
-            embeddings=embeddings,
-            metadatas=metadatas,
+            embeddings=cast(Any, embeddings),
+            metadatas=cast(Any, metadatas),
         )
         return len(chunks)
 
@@ -130,7 +130,7 @@ class ChromaStore:
             return []
 
         limit = min(n_results, col_count)
-        where_filter = None
+        where_filter: Optional[Dict[str, Any]] = None
         if doc_ids:
             if len(doc_ids) == 1:
                 where_filter = {"doc_id": doc_ids[0]}
@@ -138,9 +138,9 @@ class ChromaStore:
                 where_filter = {"doc_id": {"$in": doc_ids}}
 
         results = col.query(
-            query_embeddings=[query_embedding],
+            query_embeddings=cast(Any, [query_embedding]),
             n_results=limit,
-            where=where_filter,
+            where=cast(Any, where_filter),
             include=["documents", "metadatas", "distances"],
         )
 
@@ -178,9 +178,10 @@ class ChromaStore:
             col_data = col.get(include=["metadatas"])
             if col_data and col_data["metadatas"]:
                 for m in col_data["metadatas"]:
-                    d_id = m.get("doc_id")
-                    if d_id:
-                        doc_summary[d_id]["source"] = m.get("source", "")
+                    raw_id = m.get("doc_id")
+                    if raw_id:
+                        d_id = str(raw_id)
+                        doc_summary[d_id]["source"] = str(m.get("source") or "")
                         doc_summary[d_id]["strategies"].add(strat)
                         doc_summary[d_id]["total_chunks"] += 1
 
@@ -216,7 +217,11 @@ class ChromaStore:
         data = col.get(include=["documents", "metadatas"])
         chunks = []
         if data and data["ids"]:
-            for cid, doc, meta in zip(data["ids"], data["documents"], data["metadatas"]):
+            for cid, doc, meta in zip(
+                data["ids"],
+                data["documents"] or [],
+                data["metadatas"] or [],
+            ):
                 chunks.append(
                     {
                         "chunk_id": cid,

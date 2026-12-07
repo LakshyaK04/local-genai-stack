@@ -44,4 +44,4 @@
 
 ### 2.4 How to Read These Results
 - **Sample Size & Single-Run Nature**: Evaluated on an empirical 500-passage, 150-query slice of SQuAD v2.0. Benchmark metrics reflect a single deterministic evaluation run.
-- **Bootstrap 95% Confidence Intervals**: Reported confidence intervals (10,000 resamples) illustrate the margin of uncertainty. Differences of ≤2% on a 150-query test set represent variations of 1–3 queries and fall within sampling noise.
+- **Bootstrap 95% Confidence Intervals**: Reported confidence intervals (2,000 resamples) illustrate the margin of uncertainty. Differences of ≤2% on a 150-query test set represent variations of 1–3 queries and fall within sampling noise.

@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8000
     DEBUG: bool = False
-    GATEWAY_API_KEY: Optional[str] = None  # Optional Bearer key enforcement per spec
+    GATEWAY_API_KEY: Optional[str] = None  # Optional Bearer key enforcement
     CORS_ALLOW_ORIGINS: str = "http://localhost:8000,http://localhost:8001"
 
     @property

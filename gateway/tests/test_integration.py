@@ -1,4 +1,4 @@
-"""Phase 6 End-to-End Integration Tests.
+"""Gateway + RAG End-to-End Integration Tests.
 
 Validates:
 1. RAG route execution returning OpenAI-shaped completion plus x_sources.

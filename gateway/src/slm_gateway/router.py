@@ -203,9 +203,10 @@ _router: Optional[IntentRouter] = None
 def get_router(
     cfg: Optional[Settings] = None,
     intents_path: Optional[Union[str, Path]] = None,
+    force_reload: bool = False,
 ) -> IntentRouter:
     """Return or initialize the singleton IntentRouter."""
     global _router
-    if _router is None or cfg is not None or intents_path is not None:
+    if _router is None or force_reload or intents_path is not None:
         _router = IntentRouter(cfg or settings, intents_path=intents_path)
     return _router

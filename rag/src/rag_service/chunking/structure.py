@@ -57,7 +57,7 @@ def _split_long_section(text: str, max_size: int) -> List[str]:
         return chunks
 
     sentences = re.split(r"(?<=[.!?])\s+", text)
-    chunks: List[str] = []
+    chunks = []
     current = ""
 
     for sentence in sentences:

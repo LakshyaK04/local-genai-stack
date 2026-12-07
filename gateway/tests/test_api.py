@@ -288,7 +288,7 @@ def test_prometheus_metrics_endpoint(client):
 
 
 def test_playground_endpoint(client):
-    """GET / and GET /playground return HTML playground UI with Phase 5 UX elements."""
+    """GET / and GET /playground return HTML playground UI with interactive UX elements."""
     resp1 = client.get("/")
     assert resp1.status_code == 200
     assert "text/html" in resp1.headers["content-type"]
@@ -486,9 +486,10 @@ def test_bounded_queue_rejection_returns_503(client, monkeypatch):
     # Test timeout error
     mock_backend.generate.side_effect = InferenceTimeoutError("Inference timed out after 30s")
     resp_timeout = client.post("/v1/chat/completions", json=payload)
-    assert resp_timeout.status_code == 503
-    assert data["error"]["code"] == 503
-    assert "timed out" in resp_timeout.json()["error"]["message"]
+    assert resp_timeout.status_code == 504
+    timeout_data = resp_timeout.json()
+    assert timeout_data["error"]["code"] == 504
+    assert "timed out" in timeout_data["error"]["message"]
 
 
 def test_x_request_id_propagation_and_error_inclusion(client):

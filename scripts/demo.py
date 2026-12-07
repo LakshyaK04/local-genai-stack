@@ -142,9 +142,10 @@ def demo_rag_pipeline(gateway_url: str, rag_url: str):
         print("\n    - Cited Sources (x_sources):")
         sources = res.get("x_sources") or []
         for s in sources:
+            rerank_str = f"{s['rerank_score']:.4f}" if s.get("rerank_score") is not None else "N/A"
             print(
                 f"      * [{s['chunk_id']}] Doc: {s['source']} (Page {s['page']}), "
-                f"Dense Score: {s['dense_score']:.4f}, Rerank Score: {s['rerank_score']:.4f}"
+                f"Dense Score: {s['dense_score']:.4f}, Rerank Score: {rerank_str}"
             )
     else:
         print(f"[!] RAG query failed: HTTP {r.status_code}: {r.text}")

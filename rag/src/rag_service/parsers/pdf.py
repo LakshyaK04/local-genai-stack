@@ -211,7 +211,8 @@ def extract_pages_from_pdf(file_path: Union[str, Path]) -> List[Tuple[int, str]]
     ocr_enabled = is_ocr_available()
 
     try:
-        for idx, page in enumerate(doc):
+        for idx in range(len(doc)):
+            page = doc.load_page(idx)
             page_text = _extract_page_text_with_tables(page)
 
             # If page has sparse or no digital text (e.g. slide titles or scanned images)

@@ -17,7 +17,7 @@ This diagnostic ran an exhaustive query-by-query analysis across all 150 queries
 - **Pipeline Integrity: Verified Correct.** There is no alignment bug between query text, candidate IDs, or score arrays. Candidate sorting, pair formation, and score mapping operate strictly as intended.
 - **Nature of the Drop:** Out of 150 queries, **29 queries** were demoted (gold rank was #1 in pre-rerank RRF, but moved to rank >1 by the cross-encoder). Conversely, **11 queries** were promoted from rank >1 to rank #1, resulting in a net loss of 18 rank-1 queries (-12.00 pp).
 - **Primary Root Cause:** **79.3% of demotions** (23/29) are caused by **same-article neighbor passages outranking the gold passage**. Cross-encoders score fine-grained semantic interaction without corpus-level inverse document frequency (IDF) penalties, preferring dense topical passages from the same Wikipedia article that contain broader thematic coverage with the question prompt.
-- **Sequence Truncation:** **Zero passages** exceeded the 512-token context window of `bge-reranker-base` (max corpus length was 415 tokens).
+- **Sequence Truncation:** **6 corpus passages** exceeded the 512-token context window of `bge-reranker-base` (max corpus length: 842 tokens), and **0 demoted query+passage pairs** exceeded it.
 
 ---
 
@@ -98,7 +98,7 @@ Out of 29 total demotions, here are 8 representative cases illustrating the fail
 **Reranker-Preferred Passage (`squad_doc_0982` | Title: *Scottish_Parliament*):**
 > The total number of seats in the Parliament are allocated to parties proportionally to the number of votes received in the second vote of the ballot using the d'Hondt method. For example, to determine who is awarded the first list seat, the number of list votes cast for each party is divided by one plus the number of seats the party won in the regi...
 
-**Diagnostic Takeaway:** The cross-encoder scored the preferred passage higher because it shares the same article entity context (*Scottish_Parliament*) and contains dense lexical co-occurrences with the query phrasing, even though the gold passage contains the exact ground-truth answer span.
+**Diagnostic Takeaway:** The cross-encoder scored the preferred passage from a different article (*Scottish_Parliament*) higher due to superficial lexical or structural overlap with the query phrasing, outranking the gold passage (*Victoria_(Australia)*) that contains the exact ground-truth answer span.
 
 ### Case 2: Query `squad_q_0595`
 - **Query:** "How often are elections held for the Victorian Parliament?"
@@ -112,7 +112,7 @@ Out of 29 total demotions, here are 8 representative cases illustrating the fail
 **Reranker-Preferred Passage (`squad_doc_0960` | Title: *Scottish_Parliament*):**
 > Parliament typically sits Tuesdays, Wednesdays and Thursdays from early January to late June and from early September to mid December, with two-week recesses in April and October. Plenary meetings in the debating chamber usually take place on Wednesday afternoons from 2 pm to 6 pm and on Thursdays from 9:15 am to 6 pm. Chamber debates and committee...
 
-**Diagnostic Takeaway:** The cross-encoder scored the preferred passage higher because it shares the same article entity context (*Scottish_Parliament*) and contains dense lexical co-occurrences with the query phrasing, even though the gold passage contains the exact ground-truth answer span.
+**Diagnostic Takeaway:** The cross-encoder scored the preferred passage from a different article (*Scottish_Parliament*) higher due to superficial lexical or structural overlap with the query phrasing, outranking the gold passage (*Victoria_(Australia)*) that contains the exact ground-truth answer span.
 
 ### Case 3: Query `squad_q_0769`
 - **Query:** "What country initially received the largest number of Huguenot refugees?"
@@ -140,7 +140,7 @@ Out of 29 total demotions, here are 8 representative cases illustrating the fail
 **Reranker-Preferred Passage (`squad_doc_0271` | Title: *Oxygen*):**
 > John Dalton's original atomic hypothesis assumed that all elements were monatomic and that the atoms in compounds would normally have the simplest atomic ratios with respect to one another. For example, Dalton assumed that water's formula was HO, giving the atomic mass of oxygen as 8 times that of hydrogen, instead of the modern value of about 16. ...
 
-**Diagnostic Takeaway:** The cross-encoder scored the preferred passage higher because it shares the same article entity context (*Oxygen*) and contains dense lexical co-occurrences with the query phrasing, even though the gold passage contains the exact ground-truth answer span.
+**Diagnostic Takeaway:** The cross-encoder scored the preferred passage from a different article (*Oxygen*) higher due to superficial lexical or structural overlap with the query phrasing, outranking the gold passage (*Steam_engine*) that contains the exact ground-truth answer span.
 
 ### Case 5: Query `squad_q_1151`
 - **Query:** "In what major portion of living things is oxygen found?"
@@ -212,4 +212,4 @@ Out of 29 total demotions, here are 8 representative cases illustrating the fail
 
 1. **No Pipeline Bug:** The sorting, candidate selection, text feeding, and score mapping in `rag_service/retriever.py` and `rag_service/reranker.py` are strictly correct.
 2. **Nature of SQuAD v2 Evaluation Slice:** SQuAD passages originate from Wikipedia articles split into paragraphs. When 10-20 paragraphs from the same article exist in the retrieval pool, the cross-encoder frequently rates a sister paragraph with broad thematic overlap as more 'relevant' to the general question than the specific paragraph containing the short 2-word answer.
-3. **Optimal Retrieval Strategy:** For single-hop factoid QA tasks with dense lexical anchors, pure Hybrid RRF or interpolated scoring (alpha=0.4-0.6) outperforms a pure greedy cross-encoder applied over all 20 candidates.
+3. **Optimal Retrieval Strategy:** For single-hop factoid QA tasks with dense lexical anchors, pure Hybrid RRF or interpolated scoring (alpha=0.7-0.8) outperforms a pure greedy cross-encoder applied over all 20 candidates.

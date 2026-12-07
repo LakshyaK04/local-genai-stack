@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # Storage paths
     CHROMA_PERSIST_DIR: str = "data/chroma"
 
-    # Models per Section 5.5
+    # Embedding and reranking models
     EMBEDDING_MODEL_NAME: str = "BAAI/bge-small-en-v1.5"
     RERANKER_MODEL_NAME: str = "BAAI/bge-reranker-base"
 
@@ -49,8 +49,9 @@ class Settings(BaseSettings):
     RETRIEVE_K: int = 20
     FINAL_K: int = 3
 
-    # Gateway connection for Phase 6
+    # Gateway connection
     GATEWAY_URL: str = "http://localhost:8000"
+    GATEWAY_API_KEY: Optional[str] = None
     GATEWAY_MODEL: str = "microsoft/Phi-3-mini-4k-instruct"
     GATEWAY_TIMEOUT: float = 180.0
 

@@ -1,6 +1,5 @@
 """Grounded answer generation calling the SLM Gateway with bypass header.
 
-Per Section 5.5 and Section 6 (Phase 6):
 - Formats retrieved chunks into numbered context blocks.
 - Token-budget guard prevents exceeding model context (e.g. Phi-3 4k).
 - Insufficient context threshold refuses ungrounded questions without calling LLM.

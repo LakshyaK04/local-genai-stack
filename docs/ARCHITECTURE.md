@@ -137,6 +137,6 @@ print("\nRAG Answer:\n", response.choices[0].message.content)
 
 ## 6. System Boundaries & Known Limitations
 
-- **Concurrency**: Local in-process GPU generation is serialized via a bounded queue (`MAX_CONCURRENT_INFERENCE=1`, `INFERENCE_QUEUE_TIMEOUT_SECONDS=10.0`) to avoid CUDA Out-Of-Memory exceptions.
+- **Concurrency**: Local in-process GPU generation is serialized via a bounded queue (`MAX_CONCURRENT_INFERENCE=1`, `INFERENCE_QUEUE_TIMEOUT_SECONDS=30.0`) to avoid CUDA Out-Of-Memory exceptions.
 - **OCR Quality**: Scanned PDFs fall back to Tesseract OCR when installed on the host. Highly degraded scans or handwritten text are not guaranteed.
 - **Further Operational Boundaries**: See [docs/KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for full operational limits and resource trade-offs.

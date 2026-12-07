@@ -34,7 +34,7 @@ ENV VIRTUAL_ENV=/opt/venv \
 
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
-RUN uv pip install --no-cache -e .
+RUN uv pip install --no-cache .
 
 # ------------------------------------------------------------------------------
 # Stage 2: Runtime Stage

@@ -1,10 +1,9 @@
-# Local GenAI Stack: SLM Gateway & Hybrid RAG Pipeline
+# Local GenAI Stack: Hybrid RAG Evaluation & Local SLM Runtime
 
-A privacy-focused, fully local Generative AI stack combining an **OpenAI-Compatible SLM Gateway** with a **Two-Stage Hybrid RAG Pipeline (BM25 + Dense Vectors + Cross-Encoder Re-Ranking)**. Built to run locally with open-weights models (`microsoft/Phi-3-mini-4k-instruct`, `BAAI/bge-small-en-v1.5`, `BAAI/bge-reranker-base`), enabling on-device execution without cloud data egress.
+An empirical **Hybrid RAG evaluation and local inference stack** featuring standalone **hybrid retrieval benchmarking (Okapi BM25 + BGE dense vectors + RRF), multi-strategy chunking evaluation, and cross-encoder regression diagnostics**, backed by a supporting **OpenAI-compatible SLM Gateway** (`microsoft/Phi-3-mini-4k-instruct`, Presidio PII redaction, and semantic intent routing) for private on-device execution without cloud data egress.
 
 ![Local GenAI Stack Demo (Illustrative Animation)](assets/demo.gif)
 *Note: The animation above is a script-generated illustrative mockup of the request lifecycle (`scripts/generate_demo_gif.py`).*
-> **TODO**: Replace illustrative animation with a real screen recording of the Web Playground at `assets/playground.gif`.
 
 ---
 
@@ -186,7 +185,7 @@ To benchmark retrieval performance beyond small synthetic suites, we evaluated *
 - **BM25 vs. Dense**: BM25 achieved superior Hit@1 (86.00% vs 80.67%) and MRR (0.9060 vs 0.8643) at over 14x faster speed (7.07 ms vs 101.29 ms). SQuAD queries contain precise named entities and verbatim phrase spans where exact inverted index matching excels over dense vector approximation.
 - **Hybrid Fusion Value**: Hybrid RRF ($k=20$) achieved the highest overall retrieval quality (**99.33% Hit@10**, **0.9103 MRR**, **0.9309 nDCG@10**). By merging lexical exact matches with dense semantic neighborhoods, misses went from 4/150 (BM25) to 1/150 (hybrid RRF $k=20$). Parameter variations across $k=20, 60, 100$ and weighting vary by at most 1 query out of 150 (128 vs 129 hits), falling completely inside the overlapping 95% bootstrap confidence intervals (~80% to ~91%).
 - **Cross-Encoder Regression & Root Cause Analysis**: Adding `bge-reranker-base` lowered Hit@1 from 86.00% to 74.00% (-12.0 pp) and increased latency to 617.17 ms. An empirical query-by-query diagnostic ([eval/results/rerank_diagnostics.md](eval/results/rerank_diagnostics.md)) proved the pipeline is bug-free and that **79.3% of demotions** (23/29) were caused by same-article neighbor passages outranking the gold passage on broad topical overlap. Testing an alternative cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) on the identical candidate pool raised Hit@1 to **94.67%** (MRR 0.9717), and score interpolation (`0.8 * RRF + 0.2 * CE`) recovered **88.00% Hit@1**, confirming the drop is specific to BGE cross-encoder calibration on Wikipedia QA.
-- **How to Read These Results**: Evaluated on an empirical 500-passage, 150-query slice of SQuAD v2.0. Metrics reflect a single deterministic run; bootstrap 95% confidence intervals (10,000 resamples) separate real effects from sampling variance. Differences of ≤2% represent variations of 1–3 queries and fall within sampling noise.
+- **How to Read These Results**: Evaluated on an empirical 500-passage, 150-query slice of SQuAD v2.0. Metrics reflect a single deterministic run; bootstrap 95% confidence intervals (2,000 resamples) separate real effects from sampling variance. Differences of ≤2% represent variations of 1–3 queries and fall within sampling noise.
 
 ---
 
@@ -219,11 +218,11 @@ The evaluation measures six quantitative dimensions:
 5. **Factual Grounding Ratio**: Proportion of content tokens in the answer directly substantiated by retrieved context blocks.
 6. **Refusal Accuracy**: Proper emission of standard refusal language on unanswerable/out-of-domain prompts.
 
-- **Stub Execution / Dry-Run Baseline**: Evaluated via deterministic grounded stub (`uv run python eval/e2e_answer_eval.py --dry-run`), achieving **100.0% Citation Presence**, **100.0% Citation Validity**, **92.2% Factual Grounding**, and **100.0% Refusal Accuracy** (Mean Latency: 0.10 ms).
+- **Pipeline Wiring Verification (`--dry-run`)**: `uv run python eval/e2e_answer_eval.py --dry-run` exercises retrieval, token-budget guarding, prompt assembly, and metric scoring end-to-end against a deterministic stub (`100.0%` citation presence/validity). Note that `--dry-run` is strictly a *pipeline wiring verification*—not a live refusal or generation accuracy benchmark, because the stub explicitly receives `is_unanswerable=True` for out-of-domain probes.
 - **Live Local Phi-3 Mini Evaluation**: *Unverified / Not Yet Run*. Full in-process 4-bit NF4 quantized inference requires an NVIDIA GPU with CUDA. On GPU hardware, run:
   ```bash
   # Start Gateway on :8000 and RAG on :8001, then execute:
-  uv run python eval/e2e_answer_eval.py --live --gateway-url http://localhost:8000
+  uv run python eval/e2e_answer_eval.py --live --gateway-url http://localhost:8000/v1
   ```
 - **Full Report & Qualitative Samples**: See [eval/results/e2e_answer_report.md](eval/results/e2e_answer_report.md) for full metrics breakdown and 8 qualitative answer samples.
 
@@ -284,7 +283,7 @@ A release-readiness verification protocol ensuring production hardness, reproduc
   - `uv run ruff check .` passes with zero lint violations.
   - `uv run ruff format --check .` passes across all repository files.
   - `uv run mypy gateway/src rag/src` passes across all 34 source files with zero type errors.
-  - `uv run pytest gateway/tests rag/tests -m "not slow"` passes (111 tests passing).
+  - `uv run pytest gateway/tests rag/tests -m "not slow"` passes (99 tests passing).
 - [x] **Benchmarks Reproducible & Empirically Documented**:
   - 8-configuration SQuAD retrieval benchmark (`eval/benchmark_retrieval.py`) with bootstrap 95% confidence intervals recorded in [eval/results/retrieval_benchmark.md](eval/results/retrieval_benchmark.md).
   - Cross-encoder demotion diagnosis (`eval/rerank_diagnostics.py`) documented with failure taxonomy in [eval/results/rerank_diagnostics.md](eval/results/rerank_diagnostics.md).
