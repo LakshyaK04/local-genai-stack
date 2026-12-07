@@ -110,7 +110,9 @@ jobs:
         continue-on-error: true
         run: |
           echo "Waiting for services to become healthy..."
-          for i in {1..30}; do
+          rag_code=""
+          gw_code=""
+          for i in {1..60}; do
             rag_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8001/health || true)
             gw_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health || true)
             echo "Attempt $i: RAG=$rag_code, Gateway=$gw_code"
@@ -120,6 +122,11 @@ jobs:
             fi
             sleep 2
           done
+          if [ "$rag_code" != "200" ] || [ "$gw_code" != "200" ]; then
+            echo "Services failed to become healthy (RAG=$rag_code, Gateway=$gw_code). Diagnostics:"
+            docker compose ps || true
+            docker compose logs --tail=80 || true
+          fi
           curl -f http://localhost:8001/health || echo "RAG service offline during best-effort smoke test"
           curl -f http://localhost:8000/health || echo "Gateway service offline during best-effort smoke test"
 

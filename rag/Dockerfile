@@ -61,9 +61,9 @@ COPY src/ ./src/
 COPY pyproject.toml README.md ./
 
 # Create data directories and unprivileged system user
-RUN mkdir -p /app/data/chroma && \
-    useradd -m -u 10001 -s /bin/bash appuser && \
-    chown -R appuser:appuser /app
+RUN useradd -m -u 10001 -s /bin/bash appuser && \
+    mkdir -p /app/data/chroma /home/appuser/.cache/huggingface && \
+    chown -R appuser:appuser /app /home/appuser/.cache
 
 USER appuser
 

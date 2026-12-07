@@ -61,7 +61,8 @@ COPY pyproject.toml README.md ./
 
 # Create unprivileged system user and set ownership
 RUN useradd -m -u 10001 -s /bin/bash appuser && \
-    chown -R appuser:appuser /app
+    mkdir -p /home/appuser/.cache/huggingface && \
+    chown -R appuser:appuser /app /home/appuser/.cache
 
 USER appuser
 
